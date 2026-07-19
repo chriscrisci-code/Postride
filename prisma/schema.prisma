@@ -1,0 +1,457 @@
+// Postride — ride marketplace data model
+// Drivers browse & choose rides; the platform never dispatches.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  RIDER
+  DRIVER
+  ADMIN
+}
+
+enum DriverStatus {
+  PENDING
+  APPROVED
+  SUSPENDED
+}
+
+enum VehicleStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum RideStatus {
+  OPEN
+  RESERVED
+  ACCEPTED
+  DRIVER_EN_ROUTE
+  DRIVER_ARRIVED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  EXPIRED
+}
+
+enum PaymentStatus {
+  PENDING
+  HELD
+  CAPTURED
+  REFUNDED
+  FAILED
+}
+
+enum DocumentType {
+  DRIVERS_LICENSE
+  DRIVER_INSURANCE
+  VEHICLE_REGISTRATION
+  VEHICLE_INSURANCE
+  VEHICLE_PHOTO
+  VEHICLE_INSPECTION
+}
+
+enum DocumentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum SearchCenterType {
+  CURRENT_LOCATION
+  HOME
+  WORK
+  DROPPED_PIN
+}
+
+enum MarketplaceSort {
+  PICKUP_TIME
+  ESTIMATED_FARE
+  DISTANCE_TO_PICKUP
+  RIDE_DISTANCE
+  DESTINATION
+  DATE_POSTED
+  RIDER_RATING
+}
+
+model User {
+  id                String    @id @default(cuid())
+  email             String?   @unique
+  phone             String?   @unique
+  emailVerifiedAt   DateTime?
+  phoneVerifiedAt   DateTime?
+  passwordHash      String?
+  displayName       String?
+  photoUrl          String?
+  role              UserRole  @default(RIDER)
+  isSuspended       Boolean   @default(false)
+  homeLat           Float?
+  homeLng           Float?
+  workLat           Float?
+  workLng           Float?
+  ratingAvg         Float     @default(0)
+  ratingCount       Int       @default(0)
+  completedRides    Int       @default(0)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  driverProfile     DriverProfile?
+  vehicles          Vehicle[]
+  ridePosts         RidePost[]       @relation("RiderPosts")
+  acceptedRides     RidePost[]       @relation("DriverAccepted")
+  favoritesGiven    Favorite[]       @relation("FavoritesGiven")
+  favoritesReceived Favorite[]       @relation("FavoritesReceived")
+  ratingsGiven      Rating[]         @relation("RatingsGiven")
+  ratingsReceived   Rating[]         @relation("RatingsReceived")
+  payments          Payment[]
+  sessions          Session[]
+  verificationCodes VerificationCode[]
+  adminActions      AdminAction[]    @relation("AdminActor")
+  tripPlans         TripPlan[]
+  adjustmentOffersSent     RideAdjustmentOffer[] @relation("OffersSent")
+  adjustmentOffersReceived RideAdjustmentOffer[] @relation("OffersReceived")
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationCode {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  channel   String // email | phone
+  target    String
+  codeHash  String
+  expiresAt DateTime
+  consumedAt DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([target, channel])
+}
+
+model DriverProfile {
+  id                   String       @id @default(cuid())
+  userId               String       @unique
+  user                 User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status               DriverStatus @default(PENDING)
+  licenseNumber        String?
+  licenseState         String?
+  backgroundCheckStatus String      @default("not_started") // not_started | pending | clear | failed
+  applicationNotes     String?
+  /// Notify when another driver drops an accepted ride back to the marketplace
+  acceptDroppedRides   Boolean      @default(false)
+  submittedAt          DateTime?
+  approvedAt           DateTime?
+  suspendedAt          DateTime?
+  suspensionReason     String?
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+
+  documents   Document[]
+  searchAreas DriverSearchArea[]
+}
+
+/// Custom (non-circular) coverage polygons a driver adds on the marketplace map.
+/// Combined with the radius circle via union to form total search coverage.
+model DriverSearchArea {
+  id              String        @id @default(cuid())
+  driverProfileId String
+  driverProfile   DriverProfile @relation(fields: [driverProfileId], references: [id], onDelete: Cascade)
+  name            String?
+  /// GeoJSON-style ring: [{lat, lng}, ...] — closed polygon
+  polygonJson     Json
+  createdAt       DateTime      @default(now())
+
+  @@index([driverProfileId])
+}
+
+model Vehicle {
+  id              String        @id @default(cuid())
+  ownerId         String
+  owner           User          @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  year            Int
+  make            String
+  model           String
+  color           String
+  seatCapacity    Int
+  licensePlate    String
+  status          VehicleStatus @default(PENDING)
+  inspectionStatus String? // not_required | pending | passed | failed
+  approvedAt      DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  documents Document[]
+  ridePosts RidePost[]
+
+  @@index([ownerId])
+}
+
+model Document {
+  id              String         @id @default(cuid())
+  type            DocumentType
+  status          DocumentStatus @default(PENDING)
+  storageUrl      String
+  fileName        String?
+  reviewedAt      DateTime?
+  reviewNotes     String?
+  driverProfileId String?
+  driverProfile   DriverProfile? @relation(fields: [driverProfileId], references: [id], onDelete: Cascade)
+  vehicleId       String?
+  vehicle         Vehicle?       @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@index([driverProfileId])
+  @@index([vehicleId])
+}
+
+/// A rider-created marketplace listing. Drivers discover & accept these.
+model RidePost {
+  id                 String     @id @default(cuid())
+  riderId            String
+  rider              User       @relation("RiderPosts", fields: [riderId], references: [id])
+  status             RideStatus @default(OPEN)
+
+  pickupLabel        String
+  pickupLat          Float
+  pickupLng          Float
+  /// Coarse area shown in anonymous marketplace (e.g. neighborhood / grid cell)
+  pickupAreaLabel    String
+  destinationLabel   String
+  destinationLat     Float
+  destinationLng     Float
+  destinationAreaLabel String
+
+  desiredPickupAt    DateTime
+  flexibleWindowMins Int        @default(30)
+  passengerCount     Int        @default(1)
+  notes              String?
+
+  estimatedDistanceMiles Float
+  estimatedDurationMins  Float
+  estimatedFareCents     Int
+  platformFeeCents       Int
+  driverPayoutCents      Int
+
+  driverId           String?
+  driver             User?      @relation("DriverAccepted", fields: [driverId], references: [id])
+  vehicleId          String?
+  vehicle            Vehicle?   @relation(fields: [vehicleId], references: [id])
+
+  /// Atomic reservation: first accept wins
+  reservedAt         DateTime?
+  reservedUntil      DateTime?
+  acceptedAt         DateTime?
+  driverEnRouteAt    DateTime?
+  driverArrivedAt    DateTime?
+  startedAt          DateTime?
+  completedAt        DateTime?
+  cancelledAt        DateTime?
+  cancelReason       String?
+
+  trackingEnabled    Boolean    @default(false)
+
+  /// Set when a driver drops an accepted ride back to OPEN marketplace
+  droppedAt          DateTime?
+  droppedByDriverId  String?
+  dropCount          Int        @default(0)
+
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+
+  payment            Payment?
+  ratings            Rating[]
+  tripPlanLegs       TripPlanLeg[]
+  adjustmentOffers   RideAdjustmentOffer[]
+
+  @@index([status, desiredPickupAt])
+  @@index([pickupLat, pickupLng])
+  @@index([riderId])
+  @@index([driverId])
+}
+
+enum TripPlanStatus {
+  DRAFT
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum TripPlanLegStatus {
+  PLANNED
+  OFFER_SENT
+  READY
+  ACCEPTED
+  UNAVAILABLE
+  REMOVED
+}
+
+enum AdjustmentOfferStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  EXPIRED
+  CANCELLED
+}
+
+/// Driver same-day itinerary of marketplace rides (scratchpad until accept).
+/// Max span: 8 hours. Multiple drivers may plan the same OPEN ride.
+model TripPlan {
+  id        String         @id @default(cuid())
+  driverId  String
+  driver    User           @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  /// Local calendar day for the plan (YYYY-MM-DD stored as date-only midnight UTC or local date string)
+  planDate  DateTime       @db.Date
+  status    TripPlanStatus @default(DRAFT)
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  legs TripPlanLeg[]
+
+  @@unique([driverId, planDate])
+  @@index([driverId])
+}
+
+model TripPlanLeg {
+  id        String           @id @default(cuid())
+  planId    String
+  plan      TripPlan         @relation(fields: [planId], references: [id], onDelete: Cascade)
+  ridePostId String
+  ridePost  RidePost         @relation(fields: [ridePostId], references: [id], onDelete: Cascade)
+  sequence  Int
+  status    TripPlanLegStatus @default(PLANNED)
+  /// Optional proposed pickup override (early/late)
+  proposedPickupAt DateTime?
+  /// Discount funded entirely from driver payout (platform fee unchanged)
+  proposedDiscountCents Int @default(0)
+  removedAt DateTime?
+  removeReason String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  offers RideAdjustmentOffer[]
+
+  @@unique([planId, ridePostId])
+  @@index([ridePostId])
+  @@index([planId, sequence])
+}
+
+/// No soft-hold: ride stays OPEN. On accept, re-check still OPEN then apply.
+model RideAdjustmentOffer {
+  id              String                @id @default(cuid())
+  ridePostId      String
+  ridePost        RidePost              @relation(fields: [ridePostId], references: [id], onDelete: Cascade)
+  legId           String?
+  leg             TripPlanLeg?          @relation(fields: [legId], references: [id], onDelete: SetNull)
+  driverId        String
+  driver          User                  @relation("OffersSent", fields: [driverId], references: [id])
+  riderId         String
+  rider           User                  @relation("OffersReceived", fields: [riderId], references: [id])
+  /// Minutes relative to desiredPickupAt (negative = earlier)
+  proposedTimeDeltaMins Int             @default(0)
+  proposedPickupAt DateTime
+  discountCents   Int                   @default(0)
+  status          AdjustmentOfferStatus @default(PENDING)
+  expiresAt       DateTime
+  respondedAt     DateTime?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  @@index([ridePostId, status])
+  @@index([riderId, status])
+  @@index([driverId])
+}
+
+model Favorite {
+  id         String   @id @default(cuid())
+  fromUserId String
+  toUserId   String
+  fromUser   User     @relation("FavoritesGiven", fields: [fromUserId], references: [id], onDelete: Cascade)
+  toUser     User     @relation("FavoritesReceived", fields: [toUserId], references: [id], onDelete: Cascade)
+  ridePostId String?
+  createdAt  DateTime @default(now())
+
+  @@unique([fromUserId, toUserId])
+  @@index([toUserId])
+}
+
+model Rating {
+  id         String   @id @default(cuid())
+  ridePostId String
+  ridePost   RidePost @relation(fields: [ridePostId], references: [id], onDelete: Cascade)
+  fromUserId String
+  toUserId   String
+  fromUser   User     @relation("RatingsGiven", fields: [fromUserId], references: [id])
+  toUser     User     @relation("RatingsReceived", fields: [toUserId], references: [id])
+  stars      Int
+  comment    String?
+  createdAt  DateTime @default(now())
+
+  @@unique([ridePostId, fromUserId])
+  @@index([toUserId])
+}
+
+model Payment {
+  id                String        @id @default(cuid())
+  ridePostId        String        @unique
+  ridePost          RidePost      @relation(fields: [ridePostId], references: [id])
+  riderId           String
+  rider             User          @relation(fields: [riderId], references: [id])
+  amountCents       Int
+  platformFeeCents  Int
+  driverPayoutCents Int
+  status            PaymentStatus @default(PENDING)
+  provider          String? // stripe, etc.
+  providerPaymentId String?
+  providerTransferId String?
+  heldAt            DateTime?
+  capturedAt        DateTime?
+  refundedAt        DateTime?
+  refundReason      String?
+  receiptUrl        String?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([riderId])
+  @@index([status])
+}
+
+model FuelPriceSnapshot {
+  id              String   @id @default(cuid())
+  regionCode      String
+  pricePerGallon  Float
+  currency        String   @default("USD")
+  fetchedAt       DateTime @default(now())
+
+  @@index([regionCode, fetchedAt])
+}
+
+model AdminAction {
+  id         String   @id @default(cuid())
+  adminId    String
+  admin      User     @relation("AdminActor", fields: [adminId], references: [id])
+  action     String
+  targetType String
+  targetId   String
+  notes      String?
+  createdAt  DateTime @default(now())
+
+  @@index([adminId])
+  @@index([targetType, targetId])
+}
