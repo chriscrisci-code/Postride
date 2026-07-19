@@ -33,6 +33,8 @@ const TripPlannerMap = dynamic(
 export default function TripPlannerPage() {
   const {
     planDate,
+    setPlanDate,
+    planDayCounts,
     legs,
     syncNotice,
     clearSyncNotice,
@@ -45,6 +47,17 @@ export default function TripPlannerPage() {
 
   const [message, setMessage] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
+
+  const weekDays = useMemo(() => {
+    const start = new Date(planDate);
+    start.setDate(start.getDate() - start.getDay()); // Sunday start
+    return Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(start);
+      d.setDate(start.getDate() + i);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      return { date: d, key, count: planDayCounts[key] ?? 0 };
+    });
+  }, [planDate, planDayCounts]);
 
   const activeLegs = useMemo(
     () =>
@@ -108,7 +121,7 @@ export default function TripPlannerPage() {
   return (
     <PageShell
       title="Trip planner"
-      subtitle={`Same-day plan for ${dateLabel}. Max 8 hours. Rides stay on the marketplace until you accept — if another driver takes one, it disappears here.`}
+      subtitle={`Plan your day — and days ahead. Same-day span max 8 hours. Accepting rides adds legs here; if another driver takes one, it disappears.`}
       action={
         <Link
           href="/driver/marketplace"
@@ -118,6 +131,41 @@ export default function TripPlannerPage() {
         </Link>
       }
     >
+      <div className="mb-6 flex gap-2 overflow-x-auto pb-1">
+        {weekDays.map(({ date, key, count }) => {
+          const selected =
+            date.getFullYear() === planDate.getFullYear() &&
+            date.getMonth() === planDate.getMonth() &&
+            date.getDate() === planDate.getDate();
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setPlanDate(date)}
+              className={`min-w-[4.5rem] rounded-md border px-2 py-2 text-center text-xs transition-colors ${
+                selected
+                  ? "border-[var(--accent)] bg-[var(--highlight)]/50"
+                  : "border-[var(--line)] bg-white/80 hover:border-[var(--accent)]"
+              }`}
+            >
+              <div className="font-medium">
+                {date.toLocaleDateString(undefined, { weekday: "short" })}
+              </div>
+              <div className="text-[var(--muted)]">{date.getDate()}</div>
+              {count > 0 ? (
+                <div className="mt-1 text-[var(--accent)]">{count} leg{count === 1 ? "" : "s"}</div>
+              ) : (
+                <div className="mt-1 text-[var(--muted)]">—</div>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      <p className="mb-4 text-sm text-[var(--muted)]">
+        Planning {dateLabel}
+      </p>
+
       {syncNotice ? (
         <div
           role="status"

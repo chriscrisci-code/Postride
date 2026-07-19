@@ -1,11 +1,4 @@
-import { AppHeader } from "@/components/ui";
-
-const items = [
-  { href: "/admin", label: "Overview" },
-  { href: "/admin/drivers", label: "Drivers" },
-  { href: "/admin/rides", label: "Rides" },
-  { href: "/admin/payouts", label: "Payouts" },
-];
+import { ADMIN_CONTEXT, AppHeader } from "@/components/ui";
 
 export default function AdminLayout({
   children,
@@ -14,7 +7,7 @@ export default function AdminLayout({
 }) {
   return (
     <>
-      <AppHeader role="admin" items={items} />
+      <AppHeader role="admin" contextItems={ADMIN_CONTEXT} />
       {children}
     </>
   );

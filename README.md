@@ -38,29 +38,47 @@ Riders post trips in advance. Drivers browse available rides and choose what to 
 14. Ratings — `Rating`
 15. Admin — `/admin/*` + `AdminAction` audit log
 16. Trip planner — `TripPlan` / `TripPlanLeg` / `RideAdjustmentOffer` + `src/lib/trip-planner.ts`
+17. Driver trip offers — `RideOffer` / `SeatClaim` + `src/lib/ride-offers.ts` (meet at departure vs pick me up)
+18. Notifications + background match — `Notification` / `MatchProposal` + `src/lib/matching.ts` + `src/lib/inbox-store.tsx`
+19. Preferred (mutual favorites notify-first) — `src/lib/preferred.ts`
 
 ## App routes
 
 | Path | Role |
 | --- | --- |
 | `/` | Landing |
-| `/rider` | Rider ride list |
-| `/rider/rides/new` | Post a ride |
-| `/rider/offers` | Time/discount offers from drivers |
-| `/driver/marketplace` | Browse & accept · add to planner |
-| `/driver/planner` | Same-day trip planner (≤8h) |
-| `/driver/verification` | Driver application |
-| `/driver/vehicle` | Vehicle registration |
+| `/notifications` | In-app alerts |
+| `/preferred` | Favorite / preferred people |
+| `/rider` | Rider ride requests |
+| `/rider/trips` | Browse driver-offered seats |
+| `/rider/trips/[id]` | Claim seat (meet vs pick me up) |
+| `/rider/rides/new` | Post a ride request (triggers background match) |
+| `/rider/matches` | Shared-trip invites (after driver accepts) |
+| `/driver/marketplace` | Browse rider requests |
+| `/driver/offers` | Driver’s posted trips |
+| `/driver/offers/new` | Post seats (airport corridor presets) |
+| `/driver/offers/[id]` | Manage claims + door-pickup stop order |
+| `/driver/matches` | Match proposals (driver chooses first) |
+| `/driver/planner` | Multi-day planner (≤8h per day) |
 | `/admin` | Approvals, rides, payouts |
 | `/auth/login` · `/auth/signup` | Auth shells |
 
-### Trip planner rules
+### Matching & preferred (this branch)
 
-- Same calendar day only; plan span ≤ 8 hours
-- Many drivers can plan the same OPEN ride; if another accepts it, the leg is removed from other planners
-- No soft-hold on offers — ride stays OPEN until accept
-- Discounts come only from driver payout; platform fee unchanged
-- Declined offers leave the marketplace listing unchanged
+- Rider posts → background job finds driver offers (corridor/time/seats)
+- **Driver notified first** (preferred pairs tagged / sorted first)
+- Driver accepts → **rider invited**
+- Both opt in; never dispatch
+- Status changes emit in-app notifications (Alerts bell)
+- Planner is multi-day; each day still capped at 8 hours
+
+### Auth, payments & driver gating
+
+- Rider signup → add **card** (Stripe Customer demo) → rider app
+- Driver area locked until **Become a driver?** → onboarding
+- Onboarding order: docs (incl. **passenger liability** insurance) → background → admin review → **bank / Stripe Connect** → LIVE
+- Bank is **not** collected before background clear / approval
+- Rider card ≠ driver payout account
 
 UI currently uses demo data so you can explore flows before wiring a database.
 

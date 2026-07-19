@@ -1,6 +1,42 @@
+"use client";
+
 import { PageShell, StatusPill } from "@/components/ui";
+import { DEMO_LIVE_DRIVER } from "@/lib/demo-driver";
+import { useSession } from "@/lib/session-store";
 
 export default function VehiclePage() {
+  const { isLiveDriver, user } = useSession();
+  const showDemo = isLiveDriver && user?.id === DEMO_LIVE_DRIVER.id;
+  const v = DEMO_LIVE_DRIVER.vehicle;
+
+  if (showDemo) {
+    return (
+      <PageShell
+        title="Your vehicle"
+        subtitle="Verified for marketplace and trip offers."
+        action={<StatusPill tone="good">Approved</StatusPill>}
+      >
+        <dl className="mb-8 grid max-w-xl gap-4 text-sm">
+          <Row
+            label="Vehicle"
+            value={`${v.color} ${v.year} ${v.make} ${v.model}`}
+          />
+          <Row label="Seats" value={String(v.seatCapacity)} />
+          <Row label="License plate" value={v.licensePlate} />
+          <Row label="Inspection" value={v.inspectionStatus} />
+          <Row
+            label="Passenger coverage"
+            value={`${DEMO_LIVE_DRIVER.passengerCoverageType} · ${DEMO_LIVE_DRIVER.passengerCoverageCarrier}`}
+          />
+        </dl>
+        <p className="max-w-lg text-sm text-[var(--muted)]">
+          Riders see your name, phone, and plate only after they accept a ride or
+          claim a seat on your offer.
+        </p>
+      </PageShell>
+    );
+  }
+
   return (
     <PageShell
       title="Vehicle registration"
@@ -27,6 +63,15 @@ export default function VehiclePage() {
         </button>
       </form>
     </PageShell>
+  );
+}
+
+function Row({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="grid grid-cols-[9rem_1fr] gap-2 border-b border-[var(--line)] py-2">
+      <dt className="text-[var(--muted)]">{label}</dt>
+      <dd>{value}</dd>
+    </div>
   );
 }
 

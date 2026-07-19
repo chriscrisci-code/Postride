@@ -1,21 +1,34 @@
+"use client";
+
 import Link from "next/link";
+import { use } from "react";
+import { AcceptedDriverCard } from "@/components/accepted-driver-card";
 import { PageShell, StatusPill } from "@/components/ui";
 import { DEMO_RIDER_RIDES } from "@/lib/demo-data";
 import { formatCents } from "@/lib/fare";
 
 type Props = { params: Promise<{ id: string }> };
 
-export default async function RideDetailPage({ params }: Props) {
-  const { id } = await params;
+export default function RideDetailPage({ params }: Props) {
+  const { id } = use(params);
   const ride = DEMO_RIDER_RIDES.find((r) => r.id === id) ?? DEMO_RIDER_RIDES[0];
+  const accepted = ride.status === "ACCEPTED" && Boolean(ride.driverId);
 
   return (
     <PageShell
       title={`${ride.pickupAreaLabel} → ${ride.destinationAreaLabel}`}
-      subtitle="Drivers see your pickup area and destination — not your name — until mutual favorites."
-      action={<StatusPill tone="good">{ride.status}</StatusPill>}
+      subtitle={
+        accepted
+          ? "Your ride is accepted — driver identity and vehicle are visible for this trip."
+          : "On the marketplace, drivers see area and time — not your name — until the ride is accepted or you’re mutual favorites."
+      }
+      action={
+        <StatusPill tone={accepted ? "good" : ride.status === "OPEN" ? "good" : "neutral"}>
+          {ride.status}
+        </StatusPill>
+      }
     >
-      <dl className="grid max-w-xl gap-4 text-sm">
+      <dl className="mb-8 grid max-w-xl gap-4 text-sm">
         <Row label="Pickup" value={ride.pickupLabel} />
         <Row label="Destination" value={ride.destinationLabel} />
         <Row
@@ -27,13 +40,26 @@ export default async function RideDetailPage({ params }: Props) {
         <Row label="Posted ahead" value={`${ride.hoursInAdvance} hours`} />
       </dl>
 
-      <div className="mt-10 flex flex-wrap gap-3">
-        <button
-          type="button"
-          className="rounded-md border border-[var(--line)] bg-white px-4 py-2 text-sm hover:border-[var(--accent)]"
-        >
-          Edit
-        </button>
+      {accepted ? (
+        <div className="mb-8 max-w-xl">
+          <AcceptedDriverCard tripAccepted />
+        </div>
+      ) : (
+        <p className="mb-8 max-w-xl text-sm text-[var(--muted)]">
+          Waiting for a driver to accept. You’ll see their name, phone, and
+          verified vehicle here once they do.
+        </p>
+      )}
+
+      <div className="flex flex-wrap gap-3">
+        {!accepted ? (
+          <button
+            type="button"
+            className="rounded-md border border-[var(--line)] bg-white px-4 py-2 text-sm hover:border-[var(--accent)]"
+          >
+            Edit
+          </button>
+        ) : null}
         <button
           type="button"
           className="rounded-md border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-800"

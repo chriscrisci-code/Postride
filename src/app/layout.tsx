@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import { Fraunces, Outfit } from "next/font/google";
+import { InboxProvider } from "@/lib/inbox-store";
+import { OfferProvider } from "@/lib/offer-store";
 import { PlannerProvider } from "@/lib/planner-store";
+import { SessionProvider } from "@/lib/session-store";
 import "./globals.css";
 
 const display = Fraunces({
@@ -16,7 +19,7 @@ const body = Outfit({
 export const metadata: Metadata = {
   title: "Postride — Ride Marketplace",
   description:
-    "Post rides in advance. Drivers browse and choose. Transparent fares, anonymous until trust is earned.",
+    "Post trips and seats in advance. Drivers offer vans; riders claim seats. Meet at departure or get picked up.",
 };
 
 export default function RootLayout({
@@ -27,7 +30,13 @@ export default function RootLayout({
   return (
     <html lang="en" className={`${display.variable} ${body.variable} h-full`}>
       <body className="flex min-h-full flex-col antialiased">
-        <PlannerProvider>{children}</PlannerProvider>
+        <SessionProvider>
+          <PlannerProvider>
+            <OfferProvider>
+              <InboxProvider>{children}</InboxProvider>
+            </OfferProvider>
+          </PlannerProvider>
+        </SessionProvider>
       </body>
     </html>
   );

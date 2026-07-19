@@ -17,8 +17,21 @@ enum UserRole {
 }
 
 enum DriverStatus {
-  PENDING
-  APPROVED
+  /// Has not started / declined become-a-driver
+  NONE
+  /// Application draft
+  DRAFT
+  /// Docs submitted, awaiting or in background check
+  SUBMITTED
+  /// Background check in progress
+  BACKGROUND_PENDING
+  /// Background clear; platform reviewing docs/insurance
+  DOCS_REVIEW
+  /// Platform approved; must finish Stripe Connect payout
+  APPROVED_PENDING_PAYOUT
+  /// Live — can access driver marketplace / post trips
+  LIVE
+  REJECTED
   SUSPENDED
 }
 
@@ -52,6 +65,8 @@ enum PaymentStatus {
 enum DocumentType {
   DRIVERS_LICENSE
   DRIVER_INSURANCE
+  /// Liability covering paid passengers / commercial or livery — not personal "full coverage" alone
+  PASSENGER_LIABILITY_INSURANCE
   VEHICLE_REGISTRATION
   VEHICLE_INSURANCE
   VEHICLE_PHOTO
@@ -99,6 +114,11 @@ model User {
   ratingAvg         Float     @default(0)
   ratingCount       Int       @default(0)
   completedRides    Int       @default(0)
+  /// Stripe Customer for rider charges (card on file)
+  stripeCustomerId  String?
+  paymentMethodBrand String?
+  paymentMethodLast4 String?
+  paymentMethodAddedAt DateTime?
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
@@ -117,6 +137,9 @@ model User {
   tripPlans         TripPlan[]
   adjustmentOffersSent     RideAdjustmentOffer[] @relation("OffersSent")
   adjustmentOffersReceived RideAdjustmentOffer[] @relation("OffersReceived")
+  rideOffers        RideOffer[]        @relation("DriverOffers")
+  seatClaims        SeatClaim[]        @relation("RiderSeatClaims")
+  notifications     Notification[]
 }
 
 model Session {
@@ -148,17 +171,28 @@ model DriverProfile {
   id                   String       @id @default(cuid())
   userId               String       @unique
   user                 User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  status               DriverStatus @default(PENDING)
+  status               DriverStatus @default(NONE)
   licenseNumber        String?
   licenseState         String?
   backgroundCheckStatus String      @default("not_started") // not_started | pending | clear | failed
+  /// Attested coverage type for paid passengers (commercial/livery/platform — not personal full coverage alone)
+  passengerCoverageType String? // commercial | livery | other
+  passengerCoverageCarrier String?
+  passengerCoverageExpiresAt DateTime?
   applicationNotes     String?
+  /// Stripe Connect account for driver payouts (collected AFTER background clear)
+  stripeConnectAccountId String?
+  payoutBankLast4      String?
+  payoutReadyAt        DateTime?
   /// Notify when another driver drops an accepted ride back to the marketplace
   acceptDroppedRides   Boolean      @default(false)
   submittedAt          DateTime?
+  backgroundClearedAt  DateTime?
   approvedAt           DateTime?
+  liveAt               DateTime?
   suspendedAt          DateTime?
   suspensionReason     String?
+  rejectionReason      String?
   createdAt            DateTime     @default(now())
   updatedAt            DateTime     @updatedAt
 
@@ -198,6 +232,7 @@ model Vehicle {
 
   documents Document[]
   ridePosts RidePost[]
+  rideOffers RideOffer[]
 
   @@index([ownerId])
 }
@@ -454,4 +489,182 @@ model AdminAction {
 
   @@index([adminId])
   @@index([targetType, targetId])
+}
+
+enum RideOfferStatus {
+  OPEN
+  CONFIRMED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  EXPIRED
+}
+
+enum SeatClaimStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+  NO_SHOW
+  COMPLETED
+}
+
+enum JoinMode {
+  /// Rider goes to the driver's posted departure (or fixed stop)
+  MEET_AT_DEPARTURE
+  /// Driver adds rider address as a stop — sequenced in offer trip planner
+  PERSONAL_PICKUP
+}
+
+/// Driver-posted trip with seat inventory (vans, airport corridors, etc.)
+model RideOffer {
+  id                   String          @id @default(cuid())
+  driverId             String
+  driver               User            @relation("DriverOffers", fields: [driverId], references: [id])
+  vehicleId            String?
+  vehicle              Vehicle?        @relation(fields: [vehicleId], references: [id])
+  status               RideOfferStatus @default(OPEN)
+
+  departureLabel       String
+  departureAreaLabel   String
+  departureLat         Float
+  departureLng         Float
+  destinationLabel     String
+  destinationAreaLabel String
+  destinationLat       Float
+  destinationLng       Float
+
+  departsAt            DateTime
+  flexibleWindowMins   Int             @default(15)
+  seatCapacity         Int
+  seatsRemaining       Int
+  /// Allow riders to request door pickup (adds stops to planner)
+  allowPersonalPickup  Boolean         @default(true)
+  /// Max minutes of detour for personal pickups combined
+  maxPickupDetourMins  Int             @default(40)
+  /// Optional: trip only goes if this many seats are claimed
+  minSeatsToConfirm    Int?
+  notes                String?
+  /// Corridor tag e.g. "airport" for long hauls
+  corridorTag          String?
+
+  estimatedDistanceMiles Float
+  estimatedDurationMins  Float
+  /// Full-vehicle corridor fare before seat split
+  tripFareCents          Int
+  platformFeeCents       Int
+  /// Per-seat list price at post time (may recompute as seats fill — MVP locks at claim)
+  seatFareCents          Int
+  personalPickupSurchargeCents Int @default(0)
+
+  /// Optional link to a paired return offer
+  returnOfferId        String?         @unique
+  returnOffer          RideOffer?      @relation("OfferReturnPair", fields: [returnOfferId], references: [id])
+  outboundOffer        RideOffer?      @relation("OfferReturnPair")
+
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+
+  claims SeatClaim[]
+
+  @@index([status, departsAt])
+  @@index([driverId])
+  @@index([corridorTag])
+}
+
+model SeatClaim {
+  id              String          @id @default(cuid())
+  offerId         String
+  offer           RideOffer       @relation(fields: [offerId], references: [id], onDelete: Cascade)
+  riderId         String
+  rider           User            @relation("RiderSeatClaims", fields: [riderId], references: [id])
+  seats           Int             @default(1)
+  joinMode        JoinMode
+  status          SeatClaimStatus @default(PENDING)
+
+  /// For MEET_AT_DEPARTURE — usually same as offer departure
+  meetLabel       String?
+  meetLat         Float?
+  meetLng         Float?
+
+  /// For PERSONAL_PICKUP
+  pickupLabel     String?
+  pickupLat       Float?
+  pickupLng       Float?
+  /// Driver-assigned stop order (1-based among personal pickups)
+  stopSequence    Int?
+  estimatedPickupAt DateTime?
+
+  fareCents       Int
+  platformFeeCents Int
+  driverPayoutCents Int
+  pickupSurchargeCents Int @default(0)
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([offerId, status])
+  @@index([riderId])
+}
+
+enum NotificationKind {
+  RIDE_POSTED
+  OFFER_POSTED
+  SEAT_CLAIMED
+  STATUS_CHANGED
+  MATCH_PROPOSED_TO_DRIVER
+  MATCH_INVITE_TO_RIDER
+  MATCH_ACCEPTED
+  MATCH_DECLINED
+  MATCH_EXPIRED
+  PREFERRED_FIRST
+  PLANNER_LEG_REMOVED
+  GENERIC
+}
+
+enum MatchProposalStatus {
+  PENDING_DRIVER
+  DECLINED_BY_DRIVER
+  PENDING_RIDER
+  DECLINED_BY_RIDER
+  ACCEPTED
+  EXPIRED
+  CANCELLED
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind      NotificationKind
+  title     String
+  body      String
+  href      String?
+  readAt    DateTime?
+  metaJson  Json?
+  createdAt DateTime         @default(now())
+
+  @@index([userId, createdAt])
+  @@index([userId, readAt])
+}
+
+/// Background match: driver must accept before rider is invited (not dispatch).
+model MatchProposal {
+  id              String              @id @default(cuid())
+  ridePostId      String?
+  rideOfferId     String?
+  riderId         String
+  driverId        String
+  status          MatchProposalStatus @default(PENDING_DRIVER)
+  reason          String?
+  isPreferred     Boolean             @default(false)
+  scoreHint       String?
+  expiresAt       DateTime
+  driverRespondedAt DateTime?
+  riderRespondedAt  DateTime?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  @@index([driverId, status])
+  @@index([riderId, status])
+  @@index([rideOfferId])
 }

@@ -4,14 +4,7 @@ import { AppHeader } from "@/components/ui";
 export default function HomePage() {
   return (
     <>
-      <AppHeader
-        role="public"
-        items={[
-          { href: "/rider", label: "Rider" },
-          { href: "/driver", label: "Driver" },
-          { href: "/admin", label: "Admin" },
-        ]}
-      />
+      <AppHeader role="public" />
       <main className="relative flex flex-1 flex-col">
         <section className="relative mx-auto flex w-full max-w-6xl flex-1 flex-col justify-center px-4 py-16 sm:py-24">
           <p className="mb-4 text-sm font-medium uppercase tracking-[0.2em] text-[var(--accent)]">
@@ -21,21 +14,22 @@ export default function HomePage() {
             Postride
           </h1>
           <p className="mt-6 max-w-xl text-lg text-[var(--muted)] sm:text-xl">
-            Riders post trips ahead of time. Drivers browse and choose what fits.
-            Fair fares. Identities stay private until both sides earn trust.
+            Riders post requests. Drivers post seats on trips they&apos;re making —
+            especially long airport runs. Claim a seat, meet at departure or get
+            picked up.
           </p>
           <div className="mt-10 flex flex-wrap gap-3">
             <Link
-              href="/rider/rides/new"
+              href="/auth/signup"
               className="rounded-md bg-[var(--accent)] px-5 py-3 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-deep)]"
             >
-              Post a ride
+              Sign up to ride
             </Link>
             <Link
-              href="/driver/marketplace"
+              href="/driver"
               className="rounded-md border border-[var(--line)] bg-white/70 px-5 py-3 text-sm font-medium text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
             >
-              Browse marketplace
+              Become a driver
             </Link>
           </div>
         </section>
@@ -44,16 +38,16 @@ export default function HomePage() {
           <div className="mx-auto grid max-w-6xl gap-10 px-4 py-16 sm:grid-cols-3">
             {[
               {
-                title: "Drivers choose",
-                body: "No dispatch. Search by radius, date, and time — then accept what works.",
+                title: "Both sides list",
+                body: "Need a ride? Post a request. Driving to the airport in a van? Offer seats.",
               },
               {
-                title: "Anonymous until mutual",
-                body: "Ratings and trip counts show. Names and photos wait for mutual favorites.",
+                title: "Meet or pick up",
+                body: "Join at the posted departure — or request a door pickup sequenced on the driver’s trip.",
               },
               {
-                title: "Objective fares",
-                body: "Distance, time, and fuel set the price. Riders see it before they post.",
+                title: "Fill the corridor",
+                body: "Long hauls pay when seats fill outbound and return. No dispatch — drivers choose.",
               },
             ].map((item) => (
               <div key={item.title}>
@@ -65,6 +59,12 @@ export default function HomePage() {
             ))}
           </div>
         </section>
+
+        <footer className="border-t border-[var(--line)] py-6 text-center text-sm text-[var(--muted)]">
+          <Link href="/admin" className="hover:text-[var(--ink)]">
+            Admin
+          </Link>
+        </footer>
       </main>
     </>
   );

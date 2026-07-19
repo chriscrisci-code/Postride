@@ -23,6 +23,9 @@ type RideStatusMap = Record<string, string>;
 
 type PlannerContextValue = {
   planDate: Date;
+  setPlanDate: (d: Date) => void;
+  /** Counts of active legs keyed by YYYY-MM-DD */
+  planDayCounts: Record<string, number>;
   legs: PlannerLeg[];
   offers: AdjustmentOffer[];
   rideStatuses: RideStatusMap;
@@ -81,31 +84,68 @@ function resequence(legs: PlannerLeg[]): PlannerLeg[] {
     .map((l, i) => ({ ...l, sequence: i }));
 }
 
+function dateKey(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 export function PlannerProvider({ children }: { children: ReactNode }) {
-  const [legs, setLegs] = useState<PlannerLeg[]>([]);
+  const [planDate, setPlanDateState] = useState<Date>(DEMO_PLAN_DATE);
+  const [legsByDay, setLegsByDay] = useState<Record<string, PlannerLeg[]>>({});
   const [offers, setOffers] = useState<AdjustmentOffer[]>([]);
   const [rideStatuses, setRideStatuses] = useState<RideStatusMap>(() =>
     Object.fromEntries(DEMO_MARKETPLACE_RIDES.map((r) => [r.id, r.status])),
   );
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
-  const planDate = DEMO_PLAN_DATE;
 
-  const syncFromStatuses = useCallback((statuses: RideStatusMap) => {
-    setLegs((prev) => {
-      const { legs: next, removed } = syncLegsWithMarketplace(prev, statuses);
-      if (removed.length > 0) {
-        const names = removed
-          .map((l) => `${l.ride.pickupAreaLabel} → ${l.ride.destinationAreaLabel}`)
-          .join(", ");
-        setSyncNotice(
-          `${names} ${removed.length === 1 ? "was" : "were"} taken by another driver and removed from your planner.`,
-        );
-        // Drop unavailable legs from active list after notice
-        return next.filter((l) => l.status !== "UNAVAILABLE");
-      }
-      return next;
-    });
+  const day = dateKey(planDate);
+  const legs = legsByDay[day] ?? [];
+
+  const setLegsForDay = useCallback(
+    (updater: (prev: PlannerLeg[]) => PlannerLeg[]) => {
+      setLegsByDay((all) => {
+        const prev = all[day] ?? [];
+        return { ...all, [day]: updater(prev) };
+      });
+    },
+    [day],
+  );
+
+  const setPlanDate = useCallback((d: Date) => {
+    setPlanDateState(new Date(d.getFullYear(), d.getMonth(), d.getDate()));
   }, []);
+
+  const planDayCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const [k, list] of Object.entries(legsByDay)) {
+      counts[k] = list.filter(
+        (l) => l.status !== "REMOVED" && l.status !== "UNAVAILABLE",
+      ).length;
+    }
+    return counts;
+  }, [legsByDay]);
+
+  const syncFromStatuses = useCallback(
+    (statuses: RideStatusMap) => {
+      setLegsByDay((all) => {
+        let notice: string | null = null;
+        const next: Record<string, PlannerLeg[]> = {};
+        for (const [k, list] of Object.entries(all)) {
+          const { legs: synced, removed } = syncLegsWithMarketplace(
+            list,
+            statuses,
+          );
+          if (removed.length > 0) {
+            notice = `${removed.map((l) => `${l.ride.pickupAreaLabel} → ${l.ride.destinationAreaLabel}`).join(", ")} removed — taken by another driver.`;
+          }
+          next[k] = synced.filter((l) => l.status !== "UNAVAILABLE");
+        }
+        if (notice) setSyncNotice(notice);
+        return next;
+      });
+    },
+    [],
+  );
 
   // Periodic / focus sync against marketplace status map
   useEffect(() => {
@@ -142,37 +182,41 @@ export function PlannerProvider({ children }: { children: ReactNode }) {
         proposedDiscountCents: 0,
         ride: live,
       };
-      setLegs((prev) => resequence([...prev, leg]));
+      setLegsForDay((prev) => resequence([...prev, leg]));
       return { ok: true as const };
     },
-    [legs, planDate, rideStatuses],
+    [legs, planDate, rideStatuses, setLegsForDay],
   );
 
-  const removeLeg = useCallback((legId: string) => {
-    setLegs((prev) =>
-      resequence(prev.filter((l) => l.id !== legId)),
-    );
-  }, []);
+  const removeLeg = useCallback(
+    (legId: string) => {
+      setLegsForDay((prev) => resequence(prev.filter((l) => l.id !== legId)));
+    },
+    [setLegsForDay],
+  );
 
-  const moveLeg = useCallback((legId: string, direction: "up" | "down") => {
-    setLegs((prev) => {
-      const ordered = [...prev].sort((a, b) => a.sequence - b.sequence);
-      const idx = ordered.findIndex((l) => l.id === legId);
-      if (idx < 0) return prev;
-      const swapWith = direction === "up" ? idx - 1 : idx + 1;
-      if (swapWith < 0 || swapWith >= ordered.length) return prev;
-      const copy = [...ordered];
-      [copy[idx], copy[swapWith]] = [copy[swapWith], copy[idx]];
-      return copy.map((l, i) => ({ ...l, sequence: i }));
-    });
-  }, []);
+  const moveLeg = useCallback(
+    (legId: string, direction: "up" | "down") => {
+      setLegsForDay((prev) => {
+        const ordered = [...prev].sort((a, b) => a.sequence - b.sequence);
+        const idx = ordered.findIndex((l) => l.id === legId);
+        if (idx < 0) return prev;
+        const swapWith = direction === "up" ? idx - 1 : idx + 1;
+        if (swapWith < 0 || swapWith >= ordered.length) return prev;
+        const copy = [...ordered];
+        [copy[idx], copy[swapWith]] = [copy[swapWith], copy[idx]];
+        return copy.map((l, i) => ({ ...l, sequence: i }));
+      });
+    },
+    [setLegsForDay],
+  );
 
   const updateLegProposal = useCallback(
     (
       legId: string,
       patch: { proposedPickupAt?: Date | null; proposedDiscountCents?: number },
     ) => {
-      setLegs((prev) =>
+      setLegsForDay((prev) =>
         prev.map((l) => {
           if (l.id !== legId) return l;
           const max = applyDriverFundedDiscount(
@@ -195,7 +239,7 @@ export function PlannerProvider({ children }: { children: ReactNode }) {
         }),
       );
     },
-    [],
+    [setLegsForDay],
   );
 
   const sendOffer = useCallback(
@@ -243,51 +287,54 @@ export function PlannerProvider({ children }: { children: ReactNode }) {
       };
 
       setOffers((prev) => [offer, ...prev.filter((o) => o.legId !== legId)]);
-      setLegs((prev) =>
+      setLegsForDay((prev) =>
         prev.map((l) =>
           l.id === legId ? { ...l, status: "OFFER_SENT" as const } : l,
         ),
       );
       return { ok: true as const };
     },
-    [legs, rideStatuses],
+    [legs, rideStatuses, setLegsForDay],
   );
 
-  const respondToOffer = useCallback((offerId: string, accept: boolean) => {
-    setOffers((prevOffers) => {
-      const offer = prevOffers.find((o) => o.id === offerId);
-      if (!offer) return prevOffers;
+  const respondToOffer = useCallback(
+    (offerId: string, accept: boolean) => {
+      setOffers((prevOffers) => {
+        const offer = prevOffers.find((o) => o.id === offerId);
+        if (!offer) return prevOffers;
 
-      setLegs((prevLegs) =>
-        prevLegs.map((l) => {
-          if (l.id !== offer.legId) return l;
-          if (accept) {
+        setLegsForDay((prevLegs) =>
+          prevLegs.map((l) => {
+            if (l.id !== offer.legId) return l;
+            if (accept) {
+              return {
+                ...l,
+                status: "READY" as const,
+                proposedPickupAt: offer.proposedPickupAt,
+                proposedDiscountCents: offer.discountCents,
+              };
+            }
             return {
               ...l,
-              status: "READY" as const,
-              proposedPickupAt: offer.proposedPickupAt,
-              proposedDiscountCents: offer.discountCents,
+              status: "PLANNED" as const,
+              proposedPickupAt: null,
+              proposedDiscountCents: 0,
             };
-          }
-          return {
-            ...l,
-            status: "PLANNED" as const,
-            proposedPickupAt: null,
-            proposedDiscountCents: 0,
-          };
-        }),
-      );
+          }),
+        );
 
-      return prevOffers.map((o) =>
-        o.id === offerId
-          ? {
-              ...o,
-              status: accept ? ("ACCEPTED" as const) : ("DECLINED" as const),
-            }
-          : o,
-      );
-    });
-  }, []);
+        return prevOffers.map((o) =>
+          o.id === offerId
+            ? {
+                ...o,
+                status: accept ? ("ACCEPTED" as const) : ("DECLINED" as const),
+              }
+            : o,
+        );
+      });
+    },
+    [setLegsForDay],
+  );
 
   const simulateRideTaken = useCallback(
     (ridePostId: string) => {
@@ -305,6 +352,8 @@ export function PlannerProvider({ children }: { children: ReactNode }) {
   const value = useMemo<PlannerContextValue>(
     () => ({
       planDate,
+      setPlanDate,
+      planDayCounts,
       legs,
       offers,
       rideStatuses,
@@ -322,6 +371,8 @@ export function PlannerProvider({ children }: { children: ReactNode }) {
     }),
     [
       planDate,
+      setPlanDate,
+      planDayCounts,
       legs,
       offers,
       rideStatuses,

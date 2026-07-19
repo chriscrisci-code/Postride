@@ -1,11 +1,7 @@
-import { AppHeader } from "@/components/ui";
-
-const items = [
-  { href: "/rider", label: "My rides" },
-  { href: "/rider/rides/new", label: "Post ride" },
-  { href: "/rider/offers", label: "Offers" },
-  { href: "/auth/login", label: "Account" },
-];
+import {
+  AppHeader,
+  RIDER_CONTEXT,
+} from "@/components/ui";
 
 export default function RiderLayout({
   children,
@@ -14,7 +10,7 @@ export default function RiderLayout({
 }) {
   return (
     <>
-      <AppHeader role="rider" items={items} />
+      <AppHeader role="rider" contextItems={RIDER_CONTEXT} />
       {children}
     </>
   );

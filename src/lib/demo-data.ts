@@ -1,3 +1,5 @@
+import { DEMO_DRIVER_ID } from "@/lib/demo-driver";
+
 /** Demo rides — enriched for marketplace + trip planner chaining. */
 
 function fareSplit(totalCents: number) {
@@ -22,6 +24,7 @@ export const DEMO_RIDER_RIDES = [
     estimatedFareCents: 2840,
     status: "OPEN" as const,
     hoursInAdvance: 86,
+    driverId: null as string | null,
   },
   {
     id: "ride_2",
@@ -35,6 +38,7 @@ export const DEMO_RIDER_RIDES = [
     estimatedFareCents: 1560,
     status: "ACCEPTED" as const,
     hoursInAdvance: 48,
+    driverId: DEMO_DRIVER_ID as string | null,
   },
 ];
 
